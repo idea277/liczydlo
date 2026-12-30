@@ -41,8 +41,19 @@
                     </label>
                 </div>
                 <div class="form-group">
+                    <label>
+                        <input type="checkbox" id="familyMode">
+                        Tryb Rodzin
+                    </label>
+                </div>
+                <div class="form-group">
                     <label>Uczestnicy (każdy w nowej linii):</label>
                     <textarea id="participants" rows="5" placeholder="Jan&#10;Anna&#10;Piotr"></textarea>
+                </div>
+                <div id="participantParities" class="form-group" style="display:none;">
+                    <p>Ustaw parytet każdej osoby. Ułamek dziesiętny możesz wpisać z kropką lub przecinkiem.</p>
+                    <div id="participantParitiesList"></div>
+                    <p id="noParticipantsForParity" style="display:none;">Wpisz imię założyciela lub uczestników, aby ustawić parytety.</p>
                 </div>
                 <button type="submit" class="btn btn-primary">Utwórz imprezę</button>
                 <button type="button" class="btn btn-back" onclick="showScreen('startScreen')">Wróć</button>
@@ -127,6 +138,24 @@
                 <p>Zalogowany: <strong id="currentUser"></strong></p>
                 <button class="btn btn-back" onclick="logout()">Wyloguj</button>
             </div>
+
+            <section id="eventManagement" class="event-management" style="display:none;">
+                <button class="btn btn-secondary" type="button" onclick="toggleEventManagement()">Edytuj imprezę</button>
+                <div id="eventManagementForm" style="display:none;">
+                    <h3>Uczestnicy</h3>
+                    <p>Dodaj osoby lub usuń je z listy. Wydatki usuniętych płatników zostaną skasowane, pozostałe wydatki zostaną przeliczone dla nowej listy.</p>
+                    <div id="manageParticipantsList"></div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="newParticipantName">Dodaj uczestnika:</label>
+                            <input type="text" id="newParticipantName">
+                        </div>
+                        <button class="btn btn-secondary" type="button" onclick="addManagedParticipant()">Dodaj</button>
+                    </div>
+                    <button class="btn btn-primary" type="button" onclick="saveEventParticipants()">Zapisz uczestników</button>
+                    <button class="btn btn-back" type="button" onclick="toggleEventManagement()">Anuluj</button>
+                </div>
+            </section>
 
             <div class="balances">
                 <h3>Aktualne saldo:</h3>

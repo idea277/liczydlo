@@ -3,8 +3,11 @@ let currentSession = {
     userName: null,
     isFounder: false,
     event: null,
+    expenses: [],
     separateCurrencies: false
 };
+
+let managementParticipants = [];
 
 function showScreen(screenId) {
     document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
@@ -22,6 +25,60 @@ function showMessage(text, type = 'success') {
     }, 4000);
 }
 
+function getCreationParticipantNames() {
+    const founder = document.getElementById('founderName').value.trim();
+    const names = document.getElementById('participants').value
+        .split('\n')
+        .map(name => name.trim())
+        .filter(name => name.length > 0);
+
+    return [...new Set([founder, ...names].filter(name => name.length > 0))];
+}
+
+function escapeHtml(value) {
+    return value.replace(/[&<>"']/g, character => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+    })[character]);
+}
+
+function renderParticipantParities() {
+    const list = document.getElementById('participantParitiesList');
+    const existingValues = {};
+    list.querySelectorAll('input[data-participant-name]').forEach(input => {
+        existingValues[input.dataset.participantName] = input.value;
+    });
+
+    const names = getCreationParticipantNames();
+    document.getElementById('noParticipantsForParity').style.display = names.length ? 'none' : 'block';
+    list.innerHTML = names.map(name => {
+        const value = Object.prototype.hasOwnProperty.call(existingValues, name) ? existingValues[name] : '1';
+        return '<div class="parity-row"><label for="parity-' + escapeHtml(name) + '">' +
+            escapeHtml(name) + '</label><input type="text" inputmode="decimal" pattern="[0-9]+([.,][0-9]+)?" required ' +
+            'id="parity-' + escapeHtml(name) + '" data-participant-name="' + escapeHtml(name) +
+            '" value="' + escapeHtml(value) + '"></div>';
+    }).join('');
+}
+
+function toggleFamilyMode() {
+    const enabled = document.getElementById('familyMode').checked;
+    document.getElementById('participantParities').style.display = enabled ? 'block' : 'none';
+    if (enabled) {
+        renderParticipantParities();
+    }
+}
+
+document.getElementById('familyMode').addEventListener('change', toggleFamilyMode);
+document.getElementById('founderName').addEventListener('input', () => {
+    if (document.getElementById('familyMode').checked) renderParticipantParities();
+});
+document.getElementById('participants').addEventListener('input', () => {
+    if (document.getElementById('familyMode').checked) renderParticipantParities();
+});
+
 // Tworzenie nowej imprezy
 document.getElementById('createEventForm').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -30,13 +87,20 @@ document.getElementById('createEventForm').addEventListener('submit', async (e) 
     const eventName = document.getElementById('eventName').value.trim();
     const pin = document.getElementById('founderPin').value;
     const multiCurrency = document.getElementById('multiCurrency').checked;
-    const participantsText = document.getElementById('participants').value;
-    
-    const participants = participantsText.split('\n')
-        .map(p => p.trim())
-        .filter(p => p.length > 0);
-    
-    participants.unshift(founder);
+    const familyMode = document.getElementById('familyMode').checked;
+    const participants = getCreationParticipantNames();
+    const participantParities = {};
+
+    if (familyMode) {
+        for (const input of document.querySelectorAll('#participantParitiesList input[data-participant-name]')) {
+            const parity = Number(input.value.replace(',', '.'));
+            if (!Number.isFinite(parity) || parity <= 0) {
+                showMessage('Parytet każdej osoby musi być większy od zera', 'error');
+                return;
+            }
+            participantParities[input.dataset.participantName] = parity;
+        }
+    }
     
     const formData = new FormData();
     formData.append('action', 'create_event');
@@ -45,6 +109,8 @@ document.getElementById('createEventForm').addEventListener('submit', async (e) 
     formData.append('pin', pin);
     formData.append('multiCurrency', multiCurrency);
     formData.append('participants', JSON.stringify(participants));
+    formData.append('familyMode', familyMode);
+    formData.append('participantParities', JSON.stringify(participantParities));
     
     const response = await fetch('api.php', {
         method: 'POST',
@@ -452,6 +518,7 @@ async function loadExpenses() {
     
     if (result.success) {
         currentSession.event = result.event;
+        currentSession.expenses = result.expenses;
         displayExpenses(result);
         showScreen('expensesScreen');
     } else {
@@ -461,6 +528,7 @@ async function loadExpenses() {
 function displayExpenses(data) {
     document.getElementById('expensesTitle').textContent = data.event.eventName;
     document.getElementById('currentUser').textContent = currentSession.userName;
+    document.getElementById('eventManagement').style.display = currentSession.isFounder ? 'block' : 'none';
     
     // Ukryj walutę jeśli nie multiCurrency
     document.getElementById('currencyGroup').style.display = data.event.multiCurrency ? 'block' : 'none';
@@ -571,6 +639,114 @@ function displayExpenses(data) {
     document.getElementById('participantsCheckboxes').innerHTML = participantsHtml;
 }
 
+function toggleEventManagement() {
+    const form = document.getElementById('eventManagementForm');
+    const opening = form.style.display === 'none';
+    if (opening) {
+        managementParticipants = Object.entries(currentSession.event.participants).map(([name, participant]) => ({
+            name,
+            parity: participant.parity || 1
+        }));
+        renderManagedParticipants();
+    }
+    form.style.display = opening ? 'block' : 'none';
+}
+
+function renderManagedParticipants() {
+    const list = document.getElementById('manageParticipantsList');
+    list.innerHTML = managementParticipants.map((participant, index) => {
+        const isFounder = participant.name === currentSession.event.founder;
+        let row = '<div class="managed-participant parity-row">';
+        row += '<strong>' + escapeHtml(participant.name) + (isFounder ? ' (założyciel)' : '') + '</strong>';
+        if (currentSession.event.familyMode) {
+            row += '<label class="managed-parity-label" for="managed-parity-' + index + '">Parytet</label>';
+            row += '<input type="text" inputmode="decimal" pattern="[0-9]+([.,][0-9]+)?" ' +
+                'id="managed-parity-' + index + '" data-managed-parity="' + index + '" value="' +
+                escapeHtml(String(participant.parity)) + '">';
+        }
+        if (!isFounder) {
+            row += '<button class="btn btn-danger" type="button" data-remove-participant="' + index + '">Usuń</button>';
+        }
+        row += '</div>';
+        return row;
+    }).join('');
+
+    list.querySelectorAll('[data-remove-participant]').forEach(button => {
+        button.addEventListener('click', () => {
+            managementParticipants.splice(Number(button.dataset.removeParticipant), 1);
+            renderManagedParticipants();
+        });
+    });
+    list.querySelectorAll('[data-managed-parity]').forEach(input => {
+        input.addEventListener('input', () => {
+            managementParticipants[Number(input.dataset.managedParity)].parity = input.value;
+        });
+    });
+}
+
+function addManagedParticipant() {
+    const input = document.getElementById('newParticipantName');
+    const name = input.value.trim();
+    if (!name) {
+        showMessage('Wpisz imię uczestnika', 'error');
+        return;
+    }
+    if (managementParticipants.some(participant => participant.name.toLowerCase() === name.toLowerCase())) {
+        showMessage('Taki uczestnik już istnieje', 'error');
+        return;
+    }
+    managementParticipants.push({ name, parity: 1 });
+    input.value = '';
+    renderManagedParticipants();
+}
+
+async function saveEventParticipants() {
+    for (const input of document.querySelectorAll('[data-managed-parity]')) {
+        const parity = Number(input.value.replace(',', '.'));
+        if (!Number.isFinite(parity) || parity <= 0) {
+            showMessage('Parytet każdej osoby musi być większy od zera', 'error');
+            return;
+        }
+        managementParticipants[Number(input.dataset.managedParity)].parity = parity;
+    }
+
+    const participantNames = managementParticipants.map(participant => participant.name);
+    const removedNames = Object.keys(currentSession.event.participants)
+        .filter(name => !participantNames.includes(name));
+    const removedPayers = [...new Set(currentSession.expenses
+        .filter(expense => removedNames.includes(expense.paidBy))
+        .map(expense => expense.paidBy))];
+
+    if (removedPayers.length > 0 && !confirm(
+        'Ta osoba dopisała wydatki, czy na pewno ją usunąć? Jej wydatki będą usunięte i wszystko przeliczone na nowo.'
+    )) {
+        return;
+    }
+
+    const founderPin = prompt('Podaj PIN założyciela, aby potwierdzić edycję:');
+    if (founderPin === null) {
+        return;
+    }
+
+    const formData = new FormData();
+    formData.append('action', 'update_participants');
+    formData.append('eventKey', currentSession.eventKey);
+    formData.append('founder', currentSession.event.founder);
+    formData.append('pin', founderPin);
+    formData.append('participants', JSON.stringify(managementParticipants));
+
+    const response = await fetch('api.php', { method: 'POST', body: formData });
+    const result = await response.json();
+
+    if (result.success) {
+        showMessage(result.message, 'success');
+        document.getElementById('eventManagementForm').style.display = 'none';
+        await loadExpenses();
+    } else {
+        showMessage(result.message, 'error');
+    }
+}
+
 function toggleParticipants() {
     const allChecked = document.getElementById('allParticipants').checked;
     document.getElementById('participantsCheckboxes').style.display = allChecked ? 'none' : 'block';
@@ -658,6 +834,7 @@ function logout() {
         userName: null,
         isFounder: false,
         event: null,
+        expenses: [],
         separateCurrencies: false
     };
     showScreen('startScreen');

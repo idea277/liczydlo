@@ -126,6 +126,45 @@ h1 {
     flex: 1;
 }
 
+.parity-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 10px;
+}
+
+.event-management {
+    margin-bottom: 25px;
+}
+
+.event-management > div {
+    margin-top: 15px;
+    padding: 18px;
+    background: #f8f9fa;
+    border-radius: 8px;
+}
+
+.managed-participant {
+    padding: 8px 0;
+    border-bottom: 1px solid #ecf0f1;
+}
+
+.managed-parity-label {
+    margin-left: auto;
+}
+
+.managed-participant .btn-danger {
+    margin-left: 8px;
+}
+
+.parity-row label {
+    flex: 1;
+}
+
+.form-group .parity-row input {
+    width: 120px;
+}
+
 .form-group label {
     display: block;
     margin-bottom: 5px;

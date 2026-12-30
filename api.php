@@ -39,9 +39,23 @@ if ($action === 'create_event') {
     $pin = trim($_POST['pin']);
     $participants = json_decode($_POST['participants'], true);
     $multiCurrency = isset($_POST['multiCurrency']) && $_POST['multiCurrency'] === 'true';
+    $familyMode = isset($_POST['familyMode']) && $_POST['familyMode'] === 'true';
+    $participantParities = json_decode($_POST['participantParities'] ?? '{}', true);
     
-    if (empty($founder) || empty($eventName) || empty($pin) || empty($participants)) {
+    if (empty($founder) || empty($eventName) || empty($pin) || !is_array($participants) || empty($participants)) {
         echo json_encode(['success' => false, 'message' => 'Wszystkie pola są wymagane']);
+        exit;
+    }
+
+    foreach ($participants as $participantName) {
+        if (!is_string($participantName)) {
+            echo json_encode(['success' => false, 'message' => 'Nieprawidłowa lista uczestników']);
+            exit;
+        }
+    }
+
+    if ($familyMode && !is_array($participantParities)) {
+        echo json_encode(['success' => false, 'message' => 'Nieprawidłowe parytety uczestników']);
         exit;
     }
     
@@ -57,11 +71,26 @@ if ($action === 'create_event') {
         echo json_encode(['success' => false, 'message' => 'Impreza o tej nazwie już istnieje']);
         exit;
     }
+
+    $participantNames = array_unique(array_merge([$founder], array_map('trim', $participants)));
+    if ($familyMode) {
+        foreach ($participantNames as $name) {
+            if ($name === '') {
+                continue;
+            }
+            $parity = $participantParities[$name] ?? null;
+            if (!is_numeric($parity) || !is_finite((float)$parity) || (float)$parity <= 0) {
+                echo json_encode(['success' => false, 'message' => 'Parytet każdej osoby musi być liczbą większą od zera']);
+                exit;
+            }
+        }
+    }
     
     $events[$eventKey] = [
         'founder' => $founder,
         'eventName' => $eventName,
         'multiCurrency' => $multiCurrency,
+        'familyMode' => $familyMode,
         'created' => date('Y-m-d H:i:s'),
         'participants' => []
     ];
@@ -71,7 +100,8 @@ if ($action === 'create_event') {
         'name' => $founder,
         'pin' => password_hash($pin, PASSWORD_DEFAULT),
         'isFounder' => true,
-        'loggedIn' => true
+        'loggedIn' => true,
+        'parity' => $familyMode ? (float)$participantParities[$founder] : 1
     ];
     
     // Dodaj pozostałych uczestników
@@ -82,7 +112,8 @@ if ($action === 'create_event') {
                 'name' => $name,
                 'pin' => null,
                 'isFounder' => false,
-                'loggedIn' => false
+                'loggedIn' => false,
+                'parity' => $familyMode ? (float)$participantParities[$name] : 1
             ];
         }
     }
@@ -115,6 +146,96 @@ if ($action === 'check_event') {
         'success' => true,
         'eventKey' => $eventKey,
         'event' => $events[$eventKey]
+    ]);
+    exit;
+}
+
+// Edycja uczestników imprezy przez założyciela
+if ($action === 'update_participants') {
+    $eventKey = $_POST['eventKey'] ?? '';
+    $founder = trim($_POST['founder'] ?? '');
+    $pin = trim($_POST['pin'] ?? '');
+    $submittedParticipants = json_decode($_POST['participants'] ?? '', true);
+    $events = loadEvents();
+
+    if (!isset($events[$eventKey]) ||
+        strcasecmp($events[$eventKey]['founder'], $founder) !== 0 ||
+        !password_verify($pin, $events[$eventKey]['participants'][$events[$eventKey]['founder']]['pin'] ?? '')) {
+        echo json_encode(['success' => false, 'message' => 'Brak uprawnień do edycji imprezy']);
+        exit;
+    }
+
+    if (!is_array($submittedParticipants)) {
+        echo json_encode(['success' => false, 'message' => 'Nieprawidłowa lista uczestników']);
+        exit;
+    }
+
+    $event = $events[$eventKey];
+    $participantNames = [];
+    $participantDetails = [];
+    foreach ($submittedParticipants as $submittedParticipant) {
+        if (!is_array($submittedParticipant) || !isset($submittedParticipant['name']) ||
+            !is_string($submittedParticipant['name'])) {
+            echo json_encode(['success' => false, 'message' => 'Nieprawidłowe dane uczestnika']);
+            exit;
+        }
+        $name = trim($submittedParticipant['name']);
+        if ($name === '' || in_array($name, $participantNames, true)) {
+            echo json_encode(['success' => false, 'message' => 'Imiona uczestników muszą być unikalne i niepuste']);
+            exit;
+        }
+        $parity = $submittedParticipant['parity'] ?? 1;
+        if (($event['familyMode'] ?? false) &&
+            (!is_numeric($parity) || !is_finite((float)$parity) || (float)$parity <= 0)) {
+            echo json_encode(['success' => false, 'message' => 'Parytet każdej osoby musi być liczbą większą od zera']);
+            exit;
+        }
+        $participantNames[] = $name;
+        $participantDetails[$name] = $submittedParticipant;
+    }
+
+    if (!in_array($event['founder'], $participantNames, true)) {
+        echo json_encode(['success' => false, 'message' => 'Założyciela imprezy nie można usunąć']);
+        exit;
+    }
+
+    $oldParticipants = $event['participants'];
+    $removedNames = array_diff(array_keys($oldParticipants), $participantNames);
+    $newParticipants = [];
+    foreach ($participantNames as $name) {
+        $parity = ($event['familyMode'] ?? false) ? (float)$participantDetails[$name]['parity'] : 1;
+        if (isset($oldParticipants[$name])) {
+            $newParticipants[$name] = $oldParticipants[$name];
+        } else {
+            $newParticipants[$name] = [
+                'name' => $name,
+                'pin' => null,
+                'isFounder' => false,
+                'loggedIn' => false
+            ];
+        }
+        $newParticipants[$name]['parity'] = $parity;
+    }
+
+    $expenses = loadExpenses($eventKey);
+    $retainedExpenses = [];
+    foreach ($expenses as $expense) {
+        if (in_array($expense['paidBy'], $removedNames, true)) {
+            continue;
+        }
+        $expense['participants'] = $participantNames;
+        $retainedExpenses[] = $expense;
+    }
+
+    $event['participants'] = $newParticipants;
+    $events[$eventKey] = $event;
+    saveEvents($events);
+    saveExpenses($eventKey, $retainedExpenses);
+
+    echo json_encode([
+        'success' => true,
+        'message' => 'Lista uczestników i rozliczenia zostały zaktualizowane',
+        'removedExpenses' => count($expenses) - count($retainedExpenses)
     ]);
     exit;
 }
@@ -282,17 +403,25 @@ if ($action === 'get_expenses') {
             $paidBy = $expense['paidBy'];
             $amount = $expense['amount'];
             $participants = $expense['participants'];
-            $numParticipants = count($participants);
+            $totalParity = 0;
+            foreach ($participants as $participant) {
+                $parity = ($event['familyMode'] ?? false)
+                    ? (float)($event['participants'][$participant]['parity'] ?? 1)
+                    : 1;
+                $totalParity += $parity;
+            }
             
-            if ($numParticipants > 0) {
-                $perPerson = $amount / $numParticipants;
+            if ($totalParity > 0) {
                 
                 // Osoba która zapłaciła dostaje + całość
                 $balances_by_currency[$currency][$paidBy] += $amount;
                 
                 // Każdy uczestnik płaci swój udział
                 foreach ($participants as $participant) {
-                    $balances_by_currency[$currency][$participant] -= $perPerson;
+                    $parity = ($event['familyMode'] ?? false)
+                        ? (float)($event['participants'][$participant]['parity'] ?? 1)
+                        : 1;
+                    $balances_by_currency[$currency][$participant] -= $amount * $parity / $totalParity;
                 }
             }
         }
@@ -330,19 +459,27 @@ if ($action === 'get_expenses') {
             $paidBy = $expense['paidBy'];
             $amount = $expense['amount'];
             $participants = $expense['participants'];
-            $numParticipants = count($participants);
+            $totalParity = 0;
+            foreach ($participants as $participant) {
+                $parity = ($event['familyMode'] ?? false)
+                    ? (float)($event['participants'][$participant]['parity'] ?? 1)
+                    : 1;
+                $totalParity += $parity;
+            }
             
-            if ($numParticipants > 0) {
+            if ($totalParity > 0) {
                 // Konwertuj do PLN dla obliczeń
                 $amount_pln = convertCurrency($amount, $expense['currency'], 'PLN', $rates);
-                $perPerson_pln = $amount_pln / $numParticipants;
                 
                 // Osoba która zapłaciła dostaje + całość
                 $balances[$paidBy] += $amount_pln;
                 
                 // Każdy uczestnik płaci swój udział
                 foreach ($participants as $participant) {
-                    $balances[$participant] -= $perPerson_pln;
+                    $parity = ($event['familyMode'] ?? false)
+                        ? (float)($event['participants'][$participant]['parity'] ?? 1)
+                        : 1;
+                    $balances[$participant] -= $amount_pln * $parity / $totalParity;
                 }
             }
         }
