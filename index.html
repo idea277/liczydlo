@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Rozliczenie Imprez</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <div id="startScreen" class="screen active">
+            <h1>💰 Rozliczenie Kosztów Imprez</h1>
+            <div class="menu">
+                <button class="btn btn-primary" onclick="showScreen('createEvent')">Załóż rozliczenie imprezy</button>
+                <button class="btn btn-secondary" onclick="showScreen('viewExpenses')">Obejrzyj wydatki</button>
+                <button class="btn btn-secondary" onclick="showScreen('loginExisting')">Zaloguj się (mam PIN)</button>
+                <button class="btn btn-secondary" onclick="showScreen('registerParticipant')">Dopisz się jako nowy uczestnik</button>
+            </div>
+        </div>
+
+        <!-- Ekran tworzenia imprezy -->
+        <div id="createEvent" class="screen">
+            <h2>Załóż nową imprezę</h2>
+            <form id="createEventForm">
+                <div class="form-group">
+                    <label>Twoje imię:</label>
+                    <input type="text" id="founderName" required>
+                </div>
+                <div class="form-group">
+                    <label>Nazwa imprezy:</label>
+                    <input type="text" id="eventName" required>
+                </div>
+                <div class="form-group">
+                    <label>Twój PIN (4 cyfry):</label>
+                    <input type="password" id="founderPin" maxlength="4" pattern="[0-9]{4}" required>
+                </div>
+                <div class="form-group">
+                    <label>
+                        <input type="checkbox" id="multiCurrency">
+                        Wiele walut
+                    </label>
+                </div>
+                <div class="form-group">
+                    <label>Uczestnicy (każdy w nowej linii):</label>
+                    <textarea id="participants" rows="5" placeholder="Jan&#10;Anna&#10;Piotr"></textarea>
+                </div>
+                <button type="submit" class="btn btn-primary">Utwórz imprezę</button>
+                <button type="button" class="btn btn-back" onclick="showScreen('startScreen')">Wróć</button>
+            </form>
+        </div>
+
+        <!-- Ekran podglądu wydatków -->
+        <div id="viewExpenses" class="screen">
+            <h2>Obejrzyj wydatki</h2>
+            <form id="viewExpensesForm">
+                <div class="form-group">
+                    <label>Imię założyciela:</label>
+                    <input type="text" id="viewFounder" required>
+                </div>
+                <div class="form-group">
+                    <label>Nazwa imprezy:</label>
+                    <input type="text" id="viewEventName" required>
+                </div>
+                <button type="submit" class="btn btn-primary">Pokaż</button>
+                <button type="button" class="btn btn-back" onclick="showScreen('startScreen')">Wróć</button>
+            </form>
+            <div id="viewExpensesResult"></div>
+        </div>
+
+        <!-- Ekran logowania -->
+        <div id="loginExisting" class="screen">
+            <h2>Zaloguj się</h2>
+            <form id="loginForm">
+                <div class="form-group">
+                    <label>Imię założyciela:</label>
+                    <input type="text" id="loginFounder" required>
+                </div>
+                <div class="form-group">
+                    <label>Nazwa imprezy:</label>
+                    <input type="text" id="loginEventName" required>
+                </div>
+                <div class="form-group">
+                    <label>Twoje imię:</label>
+                    <input type="text" id="loginUserName" required>
+                </div>
+                <div class="form-group">
+                    <label>Twój PIN:</label>
+                    <input type="password" id="loginPin" maxlength="4" pattern="[0-9]{4}" required>
+                </div>
+                <button type="submit" class="btn btn-primary">Zaloguj</button>
+                <button type="button" class="btn btn-back" onclick="showScreen('startScreen')">Wróć</button>
+            </form>
+        </div>
+
+        <!-- Ekran rejestracji uczestnika -->
+        <div id="registerParticipant" class="screen">
+            <h2>Dopisz się jako uczestnik</h2>
+            <form id="registerForm">
+                <div class="form-group">
+                    <label>Imię założyciela:</label>
+                    <input type="text" id="regFounder" required>
+                </div>
+                <div class="form-group">
+                    <label>Nazwa imprezy:</label>
+                    <input type="text" id="regEventName" required>
+                </div>
+                <button type="button" class="btn btn-primary" onclick="loadAvailableParticipants()">Dalej</button>
+                <button type="button" class="btn btn-back" onclick="showScreen('startScreen')">Wróć</button>
+            </form>
+            <div id="availableParticipants" style="display:none;">
+                <h3>Wybierz swoje imię:</h3>
+                <div id="participantsList"></div>
+                <div id="setPinSection" style="display:none;">
+                    <div class="form-group">
+                        <label>Ustaw swój PIN (4 cyfry):</label>
+                        <input type="password" id="regPin" maxlength="4" pattern="[0-9]{4}">
+                    </div>
+                    <button class="btn btn-primary" onclick="registerWithPin()">Zarejestruj</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Ekran główny - wydatki -->
+        <div id="expensesScreen" class="screen">
+            <div class="header">
+                <h2 id="expensesTitle"></h2>
+                <p>Zalogowany: <strong id="currentUser"></strong></p>
+                <button class="btn btn-back" onclick="logout()">Wyloguj</button>
+            </div>
+
+            <div class="balances">
+                <h3>Aktualne saldo:</h3>
+                <div id="balancesList"></div>
+            </div>
+
+            <div class="expenses-list">
+                <h3>Wydatki:</h3>
+                <div id="expensesList"></div>
+            </div>
+
+            <div class="add-expense">
+                <h3>Dodaj wydatek:</h3>
+                <form id="addExpenseForm">
+                    <div class="form-group">
+                        <label>Nazwa wydatku:</label>
+                        <input type="text" id="expenseName" required>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label>Kwota:</label>
+                            <input type="number" id="expenseAmount" step="0.01" min="0.01" required>
+                        </div>
+                        <div class="form-group" id="currencyGroup">
+                            <label>Waluta:</label>
+                            <select id="expenseCurrency">
+                                <option value="PLN">PLN</option>
+                                <option value="USD">USD</option>
+                                <option value="EUR">EUR</option>
+                                <option value="GBP">GBP</option>
+                                <option value="CHF">CHF</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label>
+                            <input type="checkbox" id="allParticipants" checked onchange="toggleParticipants()">
+                            Wszyscy uczestnicy
+                        </label>
+                    </div>
+                    <div id="participantsCheckboxes" style="display:none;"></div>
+                    <button type="submit" class="btn btn-primary">Dodaj wydatek</button>
+                </form>
+            </div>
+        </div>
+
+        <div id="message" class="message"></div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>

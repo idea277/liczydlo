@@ -1,0 +1,668 @@
+let currentSession = {
+    eventKey: null,
+    userName: null,
+    isFounder: false,
+    event: null,
+    separateCurrencies: false
+};
+
+function showScreen(screenId) {
+    document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+    document.getElementById(screenId).classList.add('active');
+}
+
+function showMessage(text, type = 'success') {
+    const msg = document.getElementById('message');
+    msg.textContent = text;
+    msg.className = 'message ' + type;
+    msg.style.display = 'block';
+    
+    setTimeout(() => {
+        msg.style.display = 'none';
+    }, 4000);
+}
+
+// Tworzenie nowej imprezy
+document.getElementById('createEventForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    
+    const founder = document.getElementById('founderName').value.trim();
+    const eventName = document.getElementById('eventName').value.trim();
+    const pin = document.getElementById('founderPin').value;
+    const multiCurrency = document.getElementById('multiCurrency').checked;
+    const participantsText = document.getElementById('participants').value;
+    
+    const participants = participantsText.split('\n')
+        .map(p => p.trim())
+        .filter(p => p.length > 0);
+    
+    participants.unshift(founder);
+    
+    const formData = new FormData();
+    formData.append('action', 'create_event');
+    formData.append('founder', founder);
+    formData.append('eventName', eventName);
+    formData.append('pin', pin);
+    formData.append('multiCurrency', multiCurrency);
+    formData.append('participants', JSON.stringify(participants));
+    
+    const response = await fetch('api.php', {
+        method: 'POST',
+        body: formData
+    });
+    
+    const result = await response.json();
+    
+    if (result.success) {
+        currentSession.eventKey = result.eventKey;
+        currentSession.userName = result.userName;
+        currentSession.isFounder = true;
+        
+        showMessage(result.message, 'success');
+        loadExpenses();
+    } else {
+        showMessage(result.message, 'error');
+    }
+});
+
+// Podgląd wydatków (bez logowania)
+document.getElementById('viewExpensesForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    
+    const founder = document.getElementById('viewFounder').value.trim();
+    const eventName = document.getElementById('viewEventName').value.trim();
+    
+    const formData = new FormData();
+    formData.append('action', 'check_event');
+    formData.append('founder', founder);
+    formData.append('eventName', eventName);
+    
+    const response = await fetch('api.php', {
+        method: 'POST',
+        body: formData
+    });
+    
+    const result = await response.json();
+    
+    if (result.success) {
+        displayReadOnlyExpenses(result.eventKey, result.event);
+    } else {
+        showMessage(result.message, 'error');
+    }
+});
+
+async function displayReadOnlyExpenses(eventKey, event) {
+    // Spróbuj obu trybów
+    for (const separateMode of [false, true]) {
+        const formData = new FormData();
+        formData.append('action', 'get_expenses');
+        formData.append('eventKey', eventKey);
+        formData.append('separateCurrencies', separateMode ? 'true' : 'false');
+        
+        const response = await fetch('api.php', {
+            method: 'POST',
+            body: formData
+        });
+        
+        const result = await response.json();
+        
+        if (result.success && separateMode === false) {
+            // Pierwsza próba - tryb unified
+            const container = document.getElementById('viewExpensesResult');
+            let html = '<div class="expenses-display">';
+            html += '<h3>Impreza: ' + event.eventName + '</h3>';
+            
+            // Przycisk przełączania (jeśli są różne waluty)
+            if (result.hasMultipleCurrencies) {
+                html += '<button class="btn btn-info" onclick="toggleReadOnlyMode(\'' + eventKey + '\', \'' + JSON.stringify(event).replace(/"/g, '&quot;') + '\', ' + !separateMode + ')">🔄 Rozlicz waluty osobno - nie przeliczaj</button>';
+            }
+            
+            // Informacja o kursach (tylko dla użytych walut)
+            if (result.hasMultipleCurrencies && result.rateInfo && !result.separateCurrencies) {
+                html += '<div class="rate-info">';
+                html += '<strong>Kursy walut (przeliczenie do PLN):</strong><br>';
+                const usedCurrencies = result.currenciesUsed.filter(c => c !== 'PLN');
+                const rateStrings = [];
+                for (const curr of usedCurrencies) {
+                    rateStrings.push(curr + '/PLN: ' + (1 / result.rates[curr]).toFixed(4));
+                }
+                html += rateStrings.join(' | ') + '<br>';
+                html += '<small>Pobrano dnia ' + result.rateInfo.date + ' o godz. ' + result.rateInfo.time;
+                html += ' ze strony ' + result.rateInfo.source + '</small>';
+                html += '</div>';
+            }
+            
+            if (result.separateCurrencies) {
+                html += '<div class="currency-mode-info">Tryb: Rozliczanie osobne dla każdej waluty (bez przeliczania)</div>';
+            }
+            
+            html += '<h4>Saldo uczestników:</h4>';
+            
+            for (const [name, balances] of Object.entries(result.balances)) {
+                html += '<div class="balance-item">';
+                html += '<span><strong>' + name + ':</strong></span>';
+                html += '<span>';
+                
+                if (result.separateCurrencies) {
+                    // Pokaż każdą walutę osobno
+                    let currencyBalances = [];
+                    for (const [curr, val] of Object.entries(balances)) {
+                        const colorClass = val > 0 ? 'balance-positive' : (val < 0 ? 'balance-negative' : 'balance-zero');
+                        currencyBalances.push('<span class="' + colorClass + '">' + val.toFixed(2) + ' ' + curr + '</span>');
+                    }
+                    html += currencyBalances.join(' | ');
+                } else {
+                    const mainBalance = balances['PLN'];
+                    const colorClass = mainBalance > 0 ? 'balance-positive' : (mainBalance < 0 ? 'balance-negative' : 'balance-zero');
+                    html += '<span class="' + colorClass + '">' + mainBalance.toFixed(2) + ' PLN</span>';
+                    
+                    if (result.hasMultipleCurrencies) {
+                        let currencies = [];
+                        for (const [curr, val] of Object.entries(balances)) {
+                            if (curr !== 'PLN') {
+                                const colorClass2 = val > 0 ? 'balance-positive' : (val < 0 ? 'balance-negative' : 'balance-zero');
+                                currencies.push('<span class="' + colorClass2 + '">' + val.toFixed(2) + ' ' + curr + '</span>');
+                            }
+                        }
+                        if (currencies.length > 0) {
+                            html += '<br><span class="currencies">(' + currencies.join(', ') + ')</span>';
+                        }
+                    }
+                }
+                html += '</span></div>';
+            }
+            
+            html += '<h4>Wydatki:</h4>';
+            if (result.expenses.length === 0) {
+                html += '<p>Brak wydatków</p>';
+            } else {
+                for (const expense of result.expenses) {
+                    html += '<div class="expense-item">';
+                    html += '<div class="expense-header">';
+                    html += '<span class="expense-name">' + expense.name + '</span>';
+                    html += '<span class="expense-amount">' + expense.amount.toFixed(2) + ' ' + expense.currency + '</span>';
+                    html += '</div>';
+                    html += '<div class="expense-details">';
+                    html += 'Zapłacił: <strong>' + expense.paidBy + '</strong> | ';
+                    html += 'Uczestnicy: ' + expense.participants.join(', ');
+                    html += ' | ' + expense.date;
+                    html += '</div>';
+                    html += '</div>';
+                }
+            }
+            
+            html += '</div>';
+            container.innerHTML = html;
+            break;
+        }
+    }
+}
+
+async function toggleReadOnlyMode(eventKey, eventStr, separateMode) {
+    const event = JSON.parse(eventStr.replace(/&quot;/g, '"'));
+    
+    const formData = new FormData();
+    formData.append('action', 'get_expenses');
+    formData.append('eventKey', eventKey);
+    formData.append('separateCurrencies', separateMode ? 'true' : 'false');
+    
+    const response = await fetch('api.php', {
+        method: 'POST',
+        body: formData
+    });
+    
+    const result = await response.json();
+    
+    if (result.success) {
+        const container = document.getElementById('viewExpensesResult');
+        let html = '<div class="expenses-display">';
+        html += '<h3>Impreza: ' + event.eventName + '</h3>';
+        
+        // Przycisk przełączania
+        if (result.hasMultipleCurrencies) {
+            const btnText = separateMode 
+                ? '🔄 Rozlicz waluty razem - przeliczaj po kursie'
+                : '🔄 Rozlicz waluty osobno - nie przeliczaj';
+            html += '<button class="btn btn-info" onclick="toggleReadOnlyMode(\'' + eventKey + '\', \'' + JSON.stringify(event).replace(/"/g, '&quot;') + '\', ' + !separateMode + ')">' + btnText + '</button>';
+        }
+        
+        // Informacja o kursach (tylko dla użytych walut, tylko w trybie unified)
+        if (result.hasMultipleCurrencies && result.rateInfo && !result.separateCurrencies) {
+            html += '<div class="rate-info">';
+            html += '<strong>Kursy walut (przeliczenie do PLN):</strong><br>';
+            const usedCurrencies = result.currenciesUsed.filter(c => c !== 'PLN');
+            const rateStrings = [];
+            for (const curr of usedCurrencies) {
+                rateStrings.push(curr + '/PLN: ' + (1 / result.rates[curr]).toFixed(4));
+            }
+            html += rateStrings.join(' | ') + '<br>';
+            html += '<small>Pobrano dnia ' + result.rateInfo.date + ' o godz. ' + result.rateInfo.time;
+            html += ' ze strony ' + result.rateInfo.source + '</small>';
+            html += '</div>';
+        }
+        
+        if (result.separateCurrencies) {
+            html += '<div class="currency-mode-info">Tryb: Rozliczanie osobne dla każdej waluty (bez przeliczania)</div>';
+        }
+        
+        html += '<h4>Saldo uczestników:</h4>';
+        
+        for (const [name, balances] of Object.entries(result.balances)) {
+            html += '<div class="balance-item">';
+            html += '<span><strong>' + name + ':</strong></span>';
+            html += '<span>';
+            
+            if (result.separateCurrencies) {
+                let currencyBalances = [];
+                for (const [curr, val] of Object.entries(balances)) {
+                    const colorClass = val > 0 ? 'balance-positive' : (val < 0 ? 'balance-negative' : 'balance-zero');
+                    currencyBalances.push('<span class="' + colorClass + '">' + val.toFixed(2) + ' ' + curr + '</span>');
+                }
+                html += currencyBalances.join(' | ');
+            } else {
+                const mainBalance = balances['PLN'];
+                const colorClass = mainBalance > 0 ? 'balance-positive' : (mainBalance < 0 ? 'balance-negative' : 'balance-zero');
+                html += '<span class="' + colorClass + '">' + mainBalance.toFixed(2) + ' PLN</span>';
+                
+                if (result.hasMultipleCurrencies) {
+                    let currencies = [];
+                    for (const [curr, val] of Object.entries(balances)) {
+                        if (curr !== 'PLN') {
+                            const colorClass2 = val > 0 ? 'balance-positive' : (val < 0 ? 'balance-negative' : 'balance-zero');
+                            currencies.push('<span class="' + colorClass2 + '">' + val.toFixed(2) + ' ' + curr + '</span>');
+                        }
+                    }
+                    if (currencies.length > 0) {
+                        html += '<br><span class="currencies">(' + currencies.join(', ') + ')</span>';
+                    }
+                }
+            }
+            html += '</span></div>';
+        }
+        
+        html += '<h4>Wydatki:</h4>';
+        if (result.expenses.length === 0) {
+            html += '<p>Brak wydatków</p>';
+        } else {
+            for (const expense of result.expenses) {
+                html += '<div class="expense-item">';
+                html += '<div class="expense-header">';
+                html += '<span class="expense-name">' + expense.name + '</span>';
+                html += '<span class="expense-amount">' + expense.amount.toFixed(2) + ' ' + expense.currency + '</span>';
+                html += '</div>';
+                html += '<div class="expense-details">';
+                html += 'Zapłacił: <strong>' + expense.paidBy + '</strong> | ';
+                html += 'Uczestnicy: ' + expense.participants.join(', ');
+                html += ' | ' + expense.date;
+                html += '</div>';
+                html += '</div>';
+            }
+        }
+        
+        html += '</div>';
+        container.innerHTML = html;
+    }
+}
+
+
+// Logowanie istniejącego uczestnika
+document.getElementById('loginForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    
+    const founder = document.getElementById('loginFounder').value.trim();
+    const eventName = document.getElementById('loginEventName').value.trim();
+    const userName = document.getElementById('loginUserName').value.trim();
+    const pin = document.getElementById('loginPin').value;
+    
+    const formData = new FormData();
+    formData.append('action', 'login');
+    formData.append('founder', founder);
+    formData.append('eventName', eventName);
+    formData.append('userName', userName);
+    formData.append('pin', pin);
+    
+    const response = await fetch('api.php', {
+        method: 'POST',
+        body: formData
+    });
+    
+    const result = await response.json();
+    
+    if (result.success) {
+        currentSession.eventKey = result.eventKey;
+        currentSession.userName = result.userName;
+        currentSession.isFounder = result.isFounder;
+        
+        showMessage(result.message, 'success');
+        loadExpenses();
+    } else {
+        showMessage(result.message, 'error');
+    }
+});
+
+// Rejestracja nowego uczestnika
+async function loadAvailableParticipants() {
+    const founder = document.getElementById('regFounder').value.trim();
+    const eventName = document.getElementById('regEventName').value.trim();
+    
+    const formData = new FormData();
+    formData.append('action', 'check_event');
+    formData.append('founder', founder);
+    formData.append('eventName', eventName);
+    
+    const response = await fetch('api.php', {
+        method: 'POST',
+        body: formData
+    });
+    
+    const result = await response.json();
+    
+    if (result.success) {
+        const available = [];
+        for (const [name, participant] of Object.entries(result.event.participants)) {
+            if (!participant.loggedIn) {
+                available.push(name);
+            }
+        }
+        
+        if (available.length === 0) {
+            showMessage('Wszyscy uczestnicy już się zarejestrowali', 'error');
+            return;
+        }
+        
+        const container = document.getElementById('participantsList');
+        let html = '';
+        for (const name of available) {
+            html += '<button class="btn btn-secondary" style="margin: 5px;" onclick="selectParticipant(\'' + name + '\', \'' + founder + '\', \'' + eventName + '\')">' + name + '</button>';
+        }
+        container.innerHTML = html;
+        
+        document.getElementById('availableParticipants').style.display = 'block';
+    } else {
+        showMessage(result.message, 'error');
+    }
+}
+
+let selectedParticipant = null;
+let selectedFounder = null;
+let selectedEventName = null;
+
+function selectParticipant(name, founder, eventName) {
+    selectedParticipant = name;
+    selectedFounder = founder;
+    selectedEventName = eventName;
+    
+    document.getElementById('setPinSection').style.display = 'block';
+    showMessage('Wybrano: ' + name + '. Teraz ustaw swój PIN.', 'success');
+}
+
+async function registerWithPin() {
+    const pin = document.getElementById('regPin').value;
+    
+    if (pin.length !== 4 || !/^\d+$/.test(pin)) {
+        showMessage('PIN musi mieć 4 cyfry', 'error');
+        return;
+    }
+    
+    const formData = new FormData();
+    formData.append('action', 'register_participant');
+    formData.append('founder', selectedFounder);
+    formData.append('eventName', selectedEventName);
+    formData.append('userName', selectedParticipant);
+    formData.append('pin', pin);
+    
+    const response = await fetch('api.php', {
+        method: 'POST',
+        body: formData
+    });
+    
+    const result = await response.json();
+    
+    if (result.success) {
+        currentSession.eventKey = result.eventKey;
+        currentSession.userName = result.userName;
+        currentSession.isFounder = false;
+        
+        showMessage(result.message, 'success');
+        loadExpenses();
+    } else {
+        showMessage(result.message, 'error');
+    }
+}
+
+// Przełączanie trybu rozliczania walut
+function toggleCurrencyMode() {
+    currentSession.separateCurrencies = !currentSession.separateCurrencies;
+    loadExpenses();
+}
+
+// Ładowanie i wyświetlanie wydatków
+async function loadExpenses() {
+    const formData = new FormData();
+    formData.append('action', 'get_expenses');
+    formData.append('eventKey', currentSession.eventKey);
+    formData.append('separateCurrencies', currentSession.separateCurrencies ? 'true' : 'false');
+    
+    const response = await fetch('api.php', {
+        method: 'POST',
+        body: formData
+    });
+    
+    const result = await response.json();
+    
+    if (result.success) {
+        currentSession.event = result.event;
+        displayExpenses(result);
+        showScreen('expensesScreen');
+    } else {
+        showMessage(result.message, 'error');
+    }
+}
+function displayExpenses(data) {
+    document.getElementById('expensesTitle').textContent = data.event.eventName;
+    document.getElementById('currentUser').textContent = currentSession.userName;
+    
+    // Ukryj walutę jeśli nie multiCurrency
+    document.getElementById('currencyGroup').style.display = data.event.multiCurrency ? 'block' : 'none';
+    
+    // Wyświetl saldo
+    let balancesHtml = '';
+    
+    // Przycisk przełączania trybu (tylko dla wielu walut)
+    if (data.hasMultipleCurrencies) {
+        const btnText = currentSession.separateCurrencies 
+            ? '🔄 Rozlicz waluty razem - przeliczaj po kursie'
+            : '🔄 Rozlicz waluty osobno - nie przeliczaj';
+        balancesHtml += '<button class="btn btn-info" onclick="toggleCurrencyMode()">' + btnText + '</button>';
+        
+        if (currentSession.separateCurrencies) {
+            balancesHtml += '<div class="currency-mode-info">Tryb: Rozliczanie osobne dla każdej waluty (bez przeliczania)</div>';
+        }
+    }
+    
+    // Informacja o kursach walut (tylko dla użytych walut, tylko w trybie unified)
+    if (data.hasMultipleCurrencies && data.rateInfo && !currentSession.separateCurrencies) {
+        balancesHtml += '<div class="rate-info">';
+        balancesHtml += '<strong>Kursy walut (przeliczenie do PLN):</strong><br>';
+        const usedCurrencies = data.currenciesUsed.filter(c => c !== 'PLN');
+        const rateStrings = [];
+        for (const curr of usedCurrencies) {
+            rateStrings.push(curr + '/PLN: ' + (1 / data.rates[curr]).toFixed(4));
+        }
+        balancesHtml += rateStrings.join(' | ') + '<br>';
+        balancesHtml += '<small>Pobrano dnia ' + data.rateInfo.date + ' o godz. ' + data.rateInfo.time;
+        balancesHtml += ' ze strony ' + data.rateInfo.source + '</small>';
+        balancesHtml += '</div>';
+    }
+    
+    for (const [name, balances] of Object.entries(data.balances)) {
+        balancesHtml += '<div class="balance-item">';
+        balancesHtml += '<span><strong>' + name + ':</strong></span>';
+        balancesHtml += '<span>';
+        
+        if (currentSession.separateCurrencies) {
+            // Pokaż każdą walutę osobno
+            let currencyBalances = [];
+            for (const [curr, val] of Object.entries(balances)) {
+                const colorClass = val > 0 ? 'balance-positive' : (val < 0 ? 'balance-negative' : 'balance-zero');
+                currencyBalances.push('<span class="' + colorClass + '">' + val.toFixed(2) + ' ' + curr + '</span>');
+            }
+            balancesHtml += currencyBalances.join(' | ');
+        } else {
+            // Pokaż główną walutę (PLN) i inne w nawiasach
+            const mainBalance = balances['PLN'];
+            const colorClass = mainBalance > 0 ? 'balance-positive' : (mainBalance < 0 ? 'balance-negative' : 'balance-zero');
+            balancesHtml += '<span class="' + colorClass + '">' + mainBalance.toFixed(2) + ' PLN</span>';
+            
+            if (data.hasMultipleCurrencies) {
+                let currencies = [];
+                for (const [curr, val] of Object.entries(balances)) {
+                    if (curr !== 'PLN') {
+                        const colorClass2 = val > 0 ? 'balance-positive' : (val < 0 ? 'balance-negative' : 'balance-zero');
+                        currencies.push('<span class="' + colorClass2 + '">' + val.toFixed(2) + ' ' + curr + '</span>');
+                    }
+                }
+                if (currencies.length > 0) {
+                    balancesHtml += '<br><span class="currencies">(' + currencies.join(', ') + ')</span>';
+                }
+            }
+        }
+        
+        balancesHtml += '</span></div>';
+    }
+    document.getElementById('balancesList').innerHTML = balancesHtml;
+
+    
+    // Wyświetl wydatki
+    let expensesHtml = '';
+    if (data.expenses.length === 0) {
+        expensesHtml = '<p>Brak wydatków</p>';
+    } else {
+        for (const expense of data.expenses) {
+            const canDelete = expense.paidBy === currentSession.userName || currentSession.isFounder;
+            
+            expensesHtml += '<div class="expense-item">';
+            expensesHtml += '<div class="expense-header">';
+            expensesHtml += '<span class="expense-name">' + expense.name + '</span>';
+            expensesHtml += '<div>';
+            expensesHtml += '<span class="expense-amount">' + expense.amount.toFixed(2) + ' ' + expense.currency + '</span>';
+            if (canDelete) {
+                expensesHtml += ' <button class="btn btn-danger" onclick="deleteExpense(\'' + expense.id + '\')">Usuń</button>';
+            }
+            expensesHtml += '</div>';
+            expensesHtml += '</div>';
+            expensesHtml += '<div class="expense-details">';
+            expensesHtml += 'Zapłacił: <strong>' + expense.paidBy + '</strong> | ';
+            expensesHtml += 'Uczestnicy: ' + expense.participants.join(', ');
+            expensesHtml += ' | ' + expense.date;
+            expensesHtml += '</div>';
+            expensesHtml += '</div>';
+        }
+    }
+    document.getElementById('expensesList').innerHTML = expensesHtml;
+    
+    // Checkboxy uczestników
+    let participantsHtml = '';
+    for (const name of Object.keys(data.event.participants)) {
+        participantsHtml += '<label class="participant-checkbox">';
+        participantsHtml += '<input type="checkbox" name="participant" value="' + name + '" checked> ' + name;
+        participantsHtml += '</label>';
+    }
+    document.getElementById('participantsCheckboxes').innerHTML = participantsHtml;
+}
+
+function toggleParticipants() {
+    const allChecked = document.getElementById('allParticipants').checked;
+    document.getElementById('participantsCheckboxes').style.display = allChecked ? 'none' : 'block';
+}
+
+// Dodawanie wydatku
+document.getElementById('addExpenseForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    
+    const expenseName = document.getElementById('expenseName').value.trim();
+    const amount = parseFloat(document.getElementById('expenseAmount').value);
+    const currency = document.getElementById('expenseCurrency').value;
+    const allParticipants = document.getElementById('allParticipants').checked;
+    
+    let participants = [];
+    if (allParticipants) {
+        participants = Object.keys(currentSession.event.participants);
+    } else {
+        const checkboxes = document.querySelectorAll('input[name="participant"]:checked');
+        checkboxes.forEach(cb => participants.push(cb.value));
+    }
+    
+    if (participants.length === 0) {
+        showMessage('Wybierz co najmniej jednego uczestnika', 'error');
+        return;
+    }
+    
+    const formData = new FormData();
+    formData.append('action', 'add_expense');
+    formData.append('eventKey', currentSession.eventKey);
+    formData.append('userName', currentSession.userName);
+    formData.append('expenseName', expenseName);
+    formData.append('amount', amount);
+    formData.append('currency', currency);
+    formData.append('participants', JSON.stringify(participants));
+    
+    const response = await fetch('api.php', {
+        method: 'POST',
+        body: formData
+    });
+    
+    const result = await response.json();
+    
+    if (result.success) {
+        showMessage(result.message, 'success');
+        document.getElementById('addExpenseForm').reset();
+        document.getElementById('allParticipants').checked = true;
+        toggleParticipants();
+        loadExpenses();
+    } else {
+        showMessage(result.message, 'error');
+    }
+});
+
+async function deleteExpense(expenseId) {
+    if (!confirm('Czy na pewno usunąć ten wydatek?')) {
+        return;
+    }
+    
+    const formData = new FormData();
+    formData.append('action', 'delete_expense');
+    formData.append('eventKey', currentSession.eventKey);
+    formData.append('userName', currentSession.userName);
+    formData.append('expenseId', expenseId);
+    formData.append('isFounder', currentSession.isFounder);
+    
+    const response = await fetch('api.php', {
+        method: 'POST',
+        body: formData
+    });
+    
+    const result = await response.json();
+    
+    if (result.success) {
+        showMessage(result.message, 'success');
+        loadExpenses();
+    } else {
+        showMessage(result.message, 'error');
+    }
+}
+
+function logout() {
+    currentSession = {
+        eventKey: null,
+        userName: null,
+        isFounder: false,
+        event: null,
+        separateCurrencies: false
+    };
+    showScreen('startScreen');
+}
+
+
+
+
