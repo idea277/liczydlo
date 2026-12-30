@@ -155,6 +155,7 @@ if ($action === 'update_participants') {
     $eventKey = $_POST['eventKey'] ?? '';
     $founder = trim($_POST['founder'] ?? '');
     $pin = trim($_POST['pin'] ?? '');
+    $eventName = trim($_POST['eventName'] ?? '');
     $submittedParticipants = json_decode($_POST['participants'] ?? '', true);
     $events = loadEvents();
 
@@ -162,6 +163,11 @@ if ($action === 'update_participants') {
         strcasecmp($events[$eventKey]['founder'], $founder) !== 0 ||
         !password_verify($pin, $events[$eventKey]['participants'][$events[$eventKey]['founder']]['pin'] ?? '')) {
         echo json_encode(['success' => false, 'message' => 'Brak uprawnień do edycji imprezy']);
+        exit;
+    }
+
+    if ($eventName === '') {
+        echo json_encode(['success' => false, 'message' => 'Nazwa imprezy jest wymagana']);
         exit;
     }
 
@@ -199,6 +205,12 @@ if ($action === 'update_participants') {
         exit;
     }
 
+    $newEventKey = getEventKey($event['founder'], $eventName);
+    if ($newEventKey !== $eventKey && isset($events[$newEventKey])) {
+        echo json_encode(['success' => false, 'message' => 'Impreza o tej nazwie już istnieje']);
+        exit;
+    }
+
     $oldParticipants = $event['participants'];
     $removedNames = array_diff(array_keys($oldParticipants), $participantNames);
     $newParticipants = [];
@@ -227,14 +239,30 @@ if ($action === 'update_participants') {
         $retainedExpenses[] = $expense;
     }
 
+    if ($newEventKey !== $eventKey) {
+        $oldExpensesFile = EXPENSES_DIR . '/' . $eventKey . '.json';
+        $newExpensesFile = EXPENSES_DIR . '/' . $newEventKey . '.json';
+        if (file_exists($newExpensesFile)) {
+            echo json_encode(['success' => false, 'message' => 'Nie można użyć tej nazwy imprezy']);
+            exit;
+        }
+        if (file_exists($oldExpensesFile) && !rename($oldExpensesFile, $newExpensesFile)) {
+            echo json_encode(['success' => false, 'message' => 'Nie udało się zmienić nazwy imprezy']);
+            exit;
+        }
+        unset($events[$eventKey]);
+    }
+
+    $event['eventName'] = $eventName;
     $event['participants'] = $newParticipants;
-    $events[$eventKey] = $event;
+    $events[$newEventKey] = $event;
     saveEvents($events);
-    saveExpenses($eventKey, $retainedExpenses);
+    saveExpenses($newEventKey, $retainedExpenses);
 
     echo json_encode([
         'success' => true,
-        'message' => 'Lista uczestników i rozliczenia zostały zaktualizowane',
+        'message' => 'Nazwa imprezy, uczestnicy i rozliczenia zostały zaktualizowane',
+        'eventKey' => $newEventKey,
         'removedExpenses' => count($expenses) - count($retainedExpenses)
     ]);
     exit;

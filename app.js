@@ -658,6 +658,7 @@ function toggleEventManagement() {
     const form = document.getElementById('eventManagementForm');
     const opening = form.style.display === 'none';
     if (opening) {
+        document.getElementById('managedEventName').value = currentSession.event.eventName;
         managementParticipants = Object.entries(currentSession.event.participants).map(([name, participant]) => ({
             name,
             parity: participant.parity || 1
@@ -716,6 +717,12 @@ function addManagedParticipant() {
 }
 
 async function saveEventParticipants() {
+    const eventName = document.getElementById('managedEventName').value.trim();
+    if (!eventName) {
+        showMessage('Nazwa imprezy jest wymagana', 'error');
+        return;
+    }
+
     for (const input of document.querySelectorAll('[data-managed-parity]')) {
         const parity = Number(input.value.replace(',', '.'));
         if (!Number.isFinite(parity) || parity <= 0) {
@@ -748,12 +755,14 @@ async function saveEventParticipants() {
     formData.append('eventKey', currentSession.eventKey);
     formData.append('founder', currentSession.event.founder);
     formData.append('pin', founderPin);
+    formData.append('eventName', eventName);
     formData.append('participants', JSON.stringify(managementParticipants));
 
     const response = await fetch('api.php', { method: 'POST', body: formData });
     const result = await response.json();
 
     if (result.success) {
+        currentSession.eventKey = result.eventKey;
         showMessage(result.message, 'success');
         document.getElementById('eventManagementForm').style.display = 'none';
         await loadExpenses();

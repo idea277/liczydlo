@@ -11,10 +11,22 @@
         <div id="startScreen" class="screen active">
             <h1>💰 Rozliczenie Kosztów Imprez</h1>
             <div class="menu">
-                <button class="btn btn-primary" onclick="showScreen('createEvent')">Załóż rozliczenie imprezy</button>
-                <button class="btn btn-secondary" onclick="showScreen('viewExpenses')">Obejrzyj wydatki</button>
-                <button class="btn btn-secondary" onclick="showScreen('loginExisting')">Zaloguj się (mam PIN)</button>
-                <button class="btn btn-secondary" onclick="showScreen('registerParticipant')">Dopisz się jako nowy uczestnik</button>
+                <div class="menu-option">
+                    <button class="btn btn-primary" onclick="showScreen('createEvent')">1. Załóż rozliczenie imprezy</button>
+                    <p>Załóż nowe rozliczenie, ustaw PIN i dodaj uczestników.</p>
+                </div>
+                <div class="menu-option">
+                    <button class="btn btn-secondary" onclick="showScreen('viewExpenses')">2. Obejrzyj wydatki</button>
+                    <p>Sprawdź wydatki i aktualne saldo imprezy bez logowania.</p>
+                </div>
+                <div class="menu-option">
+                    <button class="btn btn-secondary" onclick="showScreen('loginExisting')">3. Zaloguj się (mam PIN)</button>
+                    <p>Wpisz dane imprezy, swoje imię i PIN, aby dodawać wydatki.</p>
+                </div>
+                <div class="menu-option">
+                    <button class="btn btn-secondary" onclick="showScreen('registerParticipant')">4. Dopisz się jako nowy uczestnik</button>
+                    <p>Wybierz swoje imię z listy uczestników i ustaw własny PIN.</p>
+                </div>
             </div>
         </div>
 
@@ -146,6 +158,10 @@
                 <div id="eventManagementForm" style="display:none;">
                     <h3>Uczestnicy</h3>
                     <p>Dodaj osoby lub usuń je z listy. Wydatki usuniętych płatników zostaną skasowane, pozostałe wydatki zostaną przeliczone dla nowej listy.</p>
+                    <div class="form-group">
+                        <label for="managedEventName">Nazwa imprezy:</label>
+                        <input type="text" id="managedEventName" required>
+                    </div>
                     <div id="manageParticipantsList"></div>
                     <div class="form-row">
                         <div class="form-group">
