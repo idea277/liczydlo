@@ -135,6 +135,19 @@ h1 {
 
 .event-management {
     margin-bottom: 25px;
+    padding: 18px;
+    background: #f8f9fa;
+    border-left: 4px solid #3498db;
+    border-radius: 8px;
+}
+
+.event-management h3 {
+    margin-bottom: 8px;
+}
+
+.event-management-hint {
+    margin-bottom: 12px;
+    color: #536271;
 }
 
 .event-management > div {
@@ -155,6 +168,14 @@ h1 {
 
 .managed-participant .btn-danger {
     margin-left: 8px;
+}
+
+.managed-participant input {
+    width: 120px;
+    padding: 10px;
+    border: 2px solid #bdc3c7;
+    border-radius: 5px;
+    font-size: 1em;
 }
 
 .parity-row label {

@@ -45,6 +45,20 @@ function escapeHtml(value) {
     })[character]);
 }
 
+function formatParticipantLabel(name, event) {
+    const escapedName = escapeHtml(name);
+    if (!event.familyMode) {
+        return escapedName;
+    }
+
+    const parity = Number(event.participants[name]?.parity ?? 1);
+    const formattedParity = new Intl.NumberFormat('pl-PL', {
+        maximumFractionDigits: 8,
+        useGrouping: false
+    }).format(parity);
+    return escapedName + ' (' + formattedParity + ')';
+}
+
 function renderParticipantParities() {
     const list = document.getElementById('participantParitiesList');
     const existingValues = {};
@@ -206,7 +220,7 @@ async function displayReadOnlyExpenses(eventKey, event) {
             
             for (const [name, balances] of Object.entries(result.balances)) {
                 html += '<div class="balance-item">';
-                html += '<span><strong>' + name + ':</strong></span>';
+                html += '<span><strong>' + formatParticipantLabel(name, event) + ':</strong></span>';
                 html += '<span>';
                 
                 if (result.separateCurrencies) {
@@ -249,8 +263,8 @@ async function displayReadOnlyExpenses(eventKey, event) {
                     html += '<span class="expense-amount">' + expense.amount.toFixed(2) + ' ' + expense.currency + '</span>';
                     html += '</div>';
                     html += '<div class="expense-details">';
-                    html += 'Zapłacił: <strong>' + expense.paidBy + '</strong> | ';
-                    html += 'Uczestnicy: ' + expense.participants.join(', ');
+                    html += 'Zapłacił: <strong>' + formatParticipantLabel(expense.paidBy, event) + '</strong> | ';
+                    html += 'Uczestnicy: ' + expense.participants.map(name => formatParticipantLabel(name, event)).join(', ');
                     html += ' | ' + expense.date;
                     html += '</div>';
                     html += '</div>';
@@ -315,7 +329,7 @@ async function toggleReadOnlyMode(eventKey, eventStr, separateMode) {
         
         for (const [name, balances] of Object.entries(result.balances)) {
             html += '<div class="balance-item">';
-            html += '<span><strong>' + name + ':</strong></span>';
+            html += '<span><strong>' + formatParticipantLabel(name, event) + ':</strong></span>';
             html += '<span>';
             
             if (result.separateCurrencies) {
@@ -357,8 +371,8 @@ async function toggleReadOnlyMode(eventKey, eventStr, separateMode) {
                 html += '<span class="expense-amount">' + expense.amount.toFixed(2) + ' ' + expense.currency + '</span>';
                 html += '</div>';
                 html += '<div class="expense-details">';
-                html += 'Zapłacił: <strong>' + expense.paidBy + '</strong> | ';
-                html += 'Uczestnicy: ' + expense.participants.join(', ');
+                html += 'Zapłacił: <strong>' + formatParticipantLabel(expense.paidBy, event) + '</strong> | ';
+                html += 'Uczestnicy: ' + expense.participants.map(name => formatParticipantLabel(name, event)).join(', ');
                 html += ' | ' + expense.date;
                 html += '</div>';
                 html += '</div>';
@@ -565,7 +579,7 @@ function displayExpenses(data) {
     
     for (const [name, balances] of Object.entries(data.balances)) {
         balancesHtml += '<div class="balance-item">';
-        balancesHtml += '<span><strong>' + name + ':</strong></span>';
+        balancesHtml += '<span><strong>' + formatParticipantLabel(name, data.event) + ':</strong></span>';
         balancesHtml += '<span>';
         
         if (currentSession.separateCurrencies) {
@@ -620,8 +634,8 @@ function displayExpenses(data) {
             expensesHtml += '</div>';
             expensesHtml += '</div>';
             expensesHtml += '<div class="expense-details">';
-            expensesHtml += 'Zapłacił: <strong>' + expense.paidBy + '</strong> | ';
-            expensesHtml += 'Uczestnicy: ' + expense.participants.join(', ');
+            expensesHtml += 'Zapłacił: <strong>' + formatParticipantLabel(expense.paidBy, data.event) + '</strong> | ';
+            expensesHtml += 'Uczestnicy: ' + expense.participants.map(name => formatParticipantLabel(name, data.event)).join(', ');
             expensesHtml += ' | ' + expense.date;
             expensesHtml += '</div>';
             expensesHtml += '</div>';
@@ -633,7 +647,8 @@ function displayExpenses(data) {
     let participantsHtml = '';
     for (const name of Object.keys(data.event.participants)) {
         participantsHtml += '<label class="participant-checkbox">';
-        participantsHtml += '<input type="checkbox" name="participant" value="' + name + '" checked> ' + name;
+        participantsHtml += '<input type="checkbox" name="participant" value="' + escapeHtml(name) + '" checked> ' +
+            formatParticipantLabel(name, data.event);
         participantsHtml += '</label>';
     }
     document.getElementById('participantsCheckboxes').innerHTML = participantsHtml;
