@@ -4,6 +4,100 @@ header('Content-Type: application/json; charset=utf-8');
 
 $action = $_POST['action'] ?? '';
 
+// Blokada opiera się wyłącznie na adresie połączenia, nie na nagłówkach klienta.
+$rateDirectory = DATA_DIR . '/rate_limits';
+if (!is_dir($rateDirectory) && !mkdir($rateDirectory, 0700, true) && !is_dir($rateDirectory)) {
+    http_response_code(503);
+    echo json_encode(['success' => false, 'message' => 'Nie działa zabezpieczenie żądań']);
+    exit;
+}
+$rateFile = fopen($rateDirectory . '/' . hash('sha256', $_SERVER['REMOTE_ADDR'] ?? 'unknown') . '.json', 'c+');
+if ($rateFile === false || !flock($rateFile, LOCK_EX)) {
+    http_response_code(503);
+    echo json_encode(['success' => false, 'message' => 'Nie działa zabezpieczenie żądań']);
+    exit;
+}
+$rateState = json_decode(stream_get_contents($rateFile), true) ?: ['failures' => 0, 'until' => 0];
+$wait = $rateState['until'] - time();
+if ($wait > 0) {
+    http_response_code(429);
+    header('Retry-After: ' . $wait);
+    echo json_encode(['success' => false, 'message' => "Zbyt wiele błędów. Spróbuj ponownie za $wait s."]);
+    flock($rateFile, LOCK_UN);
+    fclose($rateFile);
+    exit;
+}
+ob_start(function ($output) use ($rateFile, $rateState) {
+    $result = json_decode($output, true);
+    if (is_array($result) && isset($result['success'])) {
+        if ($result['success'] === false) {
+            $failures = min((int)$rateState['failures'] + 1, 30);
+            $duration = 10 * (4 ** ($failures - 1));
+            $rateState = ['failures' => $failures, 'until' => time() + $duration];
+            $result['message'] = ($result['message'] ?? 'Nieprawidłowe dane') .
+                ". Kolejna próba możliwa za $duration s.";
+            $output = json_encode($result, JSON_UNESCAPED_UNICODE);
+        } else {
+            $rateState = ['failures' => 0, 'until' => 0];
+        }
+        rewind($rateFile);
+        if (!ftruncate($rateFile, 0) || fwrite($rateFile, json_encode($rateState)) === false || !fflush($rateFile)) {
+            error_log('Nie udało się zapisać blokady żądań');
+            http_response_code(503);
+            $output = json_encode(['success' => false, 'message' => 'Nie udało się zapisać zabezpieczenia żądań']);
+        }
+    }
+    flock($rateFile, LOCK_UN);
+    fclose($rateFile);
+    return $output;
+});
+
+$requiredFields = [
+    'create_event' => ['founder', 'eventName', 'pin', 'participants'],
+    'check_event' => ['founder', 'eventName'],
+    'update_participants' => ['eventKey', 'founder', 'pin', 'eventName', 'participants'],
+    'login' => ['founder', 'eventName', 'userName', 'pin'],
+    'register_participant' => ['founder', 'eventName', 'userName', 'pin'],
+    'add_expense' => ['eventKey', 'userName', 'expenseName', 'amount', 'currency', 'participants'],
+    'update_expense_comment' => ['eventKey', 'userName', 'pin', 'expenseId', 'comment'],
+    'get_expenses' => ['eventKey'],
+    'delete_expense' => ['eventKey', 'userName', 'expenseId']
+];
+foreach ($_POST as $value) {
+    if (!is_string($value)) {
+        echo json_encode(['success' => false, 'message' => 'Nieprawidłowe dane']);
+        exit;
+    }
+}
+foreach ($requiredFields[$action] ?? [] as $field) {
+    if (!isset($_POST[$field]) || $_POST[$field] === '') {
+        // Pusty komentarz oznacza jego usunięcie.
+        if ($field === 'comment' && isset($_POST[$field])) continue;
+        echo json_encode(['success' => false, 'message' => 'Wszystkie wymagane pola muszą być uzupełnione']);
+        exit;
+    }
+}
+if (isset($_POST['eventKey']) && !preg_match('/^[a-f0-9]{32}$/D', $_POST['eventKey'])) {
+    echo json_encode(['success' => false, 'message' => 'Nieprawidłowe dane imprezy']);
+    exit;
+}
+if ($action === 'invalid_form') {
+    echo json_encode(['success' => false, 'message' => 'Nieprawidłowe dane w formularzu']);
+    exit;
+}
+
+function validText($value, $maxLength) {
+    return is_string($value) && preg_match('//u', $value) === 1 &&
+        preg_match_all('/./us', $value) <= $maxLength;
+}
+
+function publicEvent($event) {
+    foreach ($event['participants'] as &$participant) {
+        unset($participant['pin']);
+    }
+    return $event;
+}
+
 function loadEvents() {
     if (!file_exists(EVENTS_FILE)) {
         file_put_contents(EVENTS_FILE, json_encode([]));
@@ -38,17 +132,19 @@ if ($action === 'create_event') {
     $eventName = trim($_POST['eventName']);
     $pin = trim($_POST['pin']);
     $participants = json_decode($_POST['participants'], true);
+    $comment = $_POST['comment'] ?? '';
     $multiCurrency = isset($_POST['multiCurrency']) && $_POST['multiCurrency'] === 'true';
     $familyMode = isset($_POST['familyMode']) && $_POST['familyMode'] === 'true';
     $participantParities = json_decode($_POST['participantParities'] ?? '{}', true);
     
-    if (empty($founder) || empty($eventName) || empty($pin) || !is_array($participants) || empty($participants)) {
+    if (empty($founder) || empty($eventName) || empty($pin) || !is_array($participants) || empty($participants) ||
+        !validText($founder, 100) || !validText($comment, 1000)) {
         echo json_encode(['success' => false, 'message' => 'Wszystkie pola są wymagane']);
         exit;
     }
 
     foreach ($participants as $participantName) {
-        if (!is_string($participantName)) {
+        if (!validText($participantName, 100)) {
             echo json_encode(['success' => false, 'message' => 'Nieprawidłowa lista uczestników']);
             exit;
         }
@@ -91,6 +187,7 @@ if ($action === 'create_event') {
         'eventName' => $eventName,
         'multiCurrency' => $multiCurrency,
         'familyMode' => $familyMode,
+        'comment' => $comment,
         'created' => date('Y-m-d H:i:s'),
         'participants' => []
     ];
@@ -145,7 +242,7 @@ if ($action === 'check_event') {
     echo json_encode([
         'success' => true,
         'eventKey' => $eventKey,
-        'event' => $events[$eventKey]
+        'event' => publicEvent($events[$eventKey])
     ]);
     exit;
 }
@@ -158,6 +255,7 @@ if ($action === 'update_participants') {
     $eventName = trim($_POST['eventName'] ?? '');
     $submittedParticipants = json_decode($_POST['participants'] ?? '', true);
     $events = loadEvents();
+    $comment = $_POST['comment'] ?? ($events[$eventKey]['comment'] ?? '');
 
     if (!isset($events[$eventKey]) ||
         strcasecmp($events[$eventKey]['founder'], $founder) !== 0 ||
@@ -166,7 +264,7 @@ if ($action === 'update_participants') {
         exit;
     }
 
-    if ($eventName === '') {
+    if ($eventName === '' || !validText($comment, 1000)) {
         echo json_encode(['success' => false, 'message' => 'Nazwa imprezy jest wymagana']);
         exit;
     }
@@ -186,7 +284,7 @@ if ($action === 'update_participants') {
             exit;
         }
         $name = trim($submittedParticipant['name']);
-        if ($name === '' || in_array($name, $participantNames, true)) {
+        if ($name === '' || (!isset($event['participants'][$name]) && !validText($name, 100)) || in_array($name, $participantNames, true)) {
             echo json_encode(['success' => false, 'message' => 'Imiona uczestników muszą być unikalne i niepuste']);
             exit;
         }
@@ -231,11 +329,14 @@ if ($action === 'update_participants') {
 
     $expenses = loadExpenses($eventKey);
     $retainedExpenses = [];
+    $participantsChanged = count($removedNames) > 0 || count(array_diff($participantNames, array_keys($oldParticipants))) > 0;
     foreach ($expenses as $expense) {
         if (in_array($expense['paidBy'], $removedNames, true)) {
             continue;
         }
-        $expense['participants'] = $participantNames;
+        if ($participantsChanged) {
+            $expense['participants'] = $participantNames;
+        }
         $retainedExpenses[] = $expense;
     }
 
@@ -254,6 +355,7 @@ if ($action === 'update_participants') {
     }
 
     $event['eventName'] = $eventName;
+    $event['comment'] = $comment;
     $event['participants'] = $newParticipants;
     $events[$newEventKey] = $event;
     saveEvents($events);
@@ -359,13 +461,25 @@ if ($action === 'add_expense') {
     $eventKey = $_POST['eventKey'];
     $userName = $_POST['userName'];
     $expenseName = trim($_POST['expenseName']);
-    $amount = floatval($_POST['amount']);
+    $rawAmount = $_POST['amount'] ?? '';
+    $amount = is_numeric($rawAmount) ? (float)$rawAmount : 0;
     $currency = $_POST['currency'];
     $participants = json_decode($_POST['participants'], true);
+    $comment = $_POST['comment'] ?? '';
     
-    if (empty($expenseName) || $amount <= 0) {
+    $events = loadEvents();
+    if (empty($expenseName) || !validText($expenseName, 1000) || !validText($comment, 1000) ||
+        !is_finite($amount) || $amount <= 0 || !isset($events[$eventKey]['participants'][$userName]) ||
+        !is_array($participants) || count($participants) === 0 ||
+        !in_array($currency, ['PLN', 'USD', 'EUR', 'GBP', 'CHF'], true)) {
         echo json_encode(['success' => false, 'message' => 'Nieprawidłowe dane']);
         exit;
+    }
+    foreach ($participants as $participant) {
+        if (!is_string($participant) || !isset($events[$eventKey]['participants'][$participant])) {
+            echo json_encode(['success' => false, 'message' => 'Nieprawidłowa lista uczestników']);
+            exit;
+        }
     }
     
     $expenses = loadExpenses($eventKey);
@@ -373,6 +487,7 @@ if ($action === 'add_expense') {
     $expense = [
         'id' => uniqid(),
         'name' => $expenseName,
+        'comment' => $comment,
         'amount' => $amount,
         'currency' => $currency,
         'paidBy' => $userName,
@@ -384,6 +499,40 @@ if ($action === 'add_expense') {
     saveExpenses($eventKey, $expenses);
     
     echo json_encode(['success' => true, 'message' => 'Wydatek dodany']);
+    exit;
+}
+
+if ($action === 'update_expense_comment') {
+    $eventKey = $_POST['eventKey'] ?? '';
+    $userName = $_POST['userName'] ?? '';
+    $pin = $_POST['pin'] ?? '';
+    $expenseId = $_POST['expenseId'] ?? '';
+    $comment = $_POST['comment'] ?? '';
+    $events = loadEvents();
+    $participant = $events[$eventKey]['participants'][$userName] ?? null;
+    if (!$participant || empty($participant['pin']) || !password_verify($pin, $participant['pin'])) {
+        echo json_encode(['success' => false, 'message' => 'Nieprawidłowy PIN']);
+        exit;
+    }
+    if (!validText($comment, 1000)) {
+        echo json_encode(['success' => false, 'message' => 'Komentarz może mieć maksymalnie 1000 znaków']);
+        exit;
+    }
+    $expenses = loadExpenses($eventKey);
+    foreach ($expenses as &$expense) {
+        if ($expense['id'] === $expenseId) {
+            if ($expense['paidBy'] !== $userName && !$participant['isFounder']) {
+                echo json_encode(['success' => false, 'message' => 'Brak uprawnień']);
+                exit;
+            }
+            $expense['comment'] = $comment;
+            unset($expense);
+            saveExpenses($eventKey, $expenses);
+            echo json_encode(['success' => true, 'message' => 'Komentarz zapisany']);
+            exit;
+        }
+    }
+    echo json_encode(['success' => false, 'message' => 'Nie znaleziono wydatku']);
     exit;
 }
 
@@ -465,7 +614,7 @@ if ($action === 'get_expenses') {
         
         echo json_encode([
             'success' => true,
-            'event' => $event,
+            'event' => publicEvent($event),
             'expenses' => $expenses,
             'balances' => $balances_multi,
             'rates' => $rates,
@@ -531,7 +680,7 @@ if ($action === 'get_expenses') {
         
         echo json_encode([
             'success' => true,
-            'event' => $event,
+            'event' => publicEvent($event),
             'expenses' => $expenses,
             'balances' => $balances_multi,
             'rates' => $rates,

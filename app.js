@@ -25,6 +25,29 @@ function showMessage(text, type = 'success') {
     }, 4000);
 }
 
+async function showValidationError(text) {
+    showMessage(text, 'error');
+    const formData = new FormData();
+    formData.append('action', 'invalid_form');
+    try {
+        const response = await fetch('api.php', { method: 'POST', body: formData });
+        const result = await response.json();
+        showMessage(text + ' ' + result.message, 'error');
+    } catch (error) {
+        showMessage(text + ' Nie udało się zgłosić błędu do serwera.', 'error');
+    }
+}
+
+let invalidFormPending = false;
+document.addEventListener('invalid', () => {
+    if (invalidFormPending) return;
+    invalidFormPending = true;
+    setTimeout(() => {
+        invalidFormPending = false;
+        showValidationError('Sprawdź wymagane pola formularza.');
+    }, 0);
+}, true);
+
 function getCreationParticipantNames() {
     const founder = document.getElementById('founderName').value.trim();
     const names = document.getElementById('participants').value
@@ -109,7 +132,7 @@ document.getElementById('createEventForm').addEventListener('submit', async (e) 
         for (const input of document.querySelectorAll('#participantParitiesList input[data-participant-name]')) {
             const parity = Number(input.value.replace(',', '.'));
             if (!Number.isFinite(parity) || parity <= 0) {
-                showMessage('Parytet każdej osoby musi być większy od zera', 'error');
+                showValidationError('Parytet każdej osoby musi być większy od zera');
                 return;
             }
             participantParities[input.dataset.participantName] = parity;
@@ -120,6 +143,7 @@ document.getElementById('createEventForm').addEventListener('submit', async (e) 
     formData.append('action', 'create_event');
     formData.append('founder', founder);
     formData.append('eventName', eventName);
+    formData.append('comment', document.getElementById('eventComment').value);
     formData.append('pin', pin);
     formData.append('multiCurrency', multiCurrency);
     formData.append('participants', JSON.stringify(participants));
@@ -190,11 +214,12 @@ async function displayReadOnlyExpenses(eventKey, event) {
             // Pierwsza próba - tryb unified
             const container = document.getElementById('viewExpensesResult');
             let html = '<div class="expenses-display">';
-            html += '<h3>Impreza: ' + event.eventName + '</h3>';
+            html += '<h3>Impreza: ' + escapeHtml(event.eventName) + '</h3>';
+            if (event.comment) html += '<p class="user-comment">' + escapeHtml(event.comment) + '</p>';
             
             // Przycisk przełączania (jeśli są różne waluty)
             if (result.hasMultipleCurrencies) {
-                html += '<button class="btn btn-info" onclick="toggleReadOnlyMode(\'' + eventKey + '\', \'' + JSON.stringify(event).replace(/"/g, '&quot;') + '\', ' + !separateMode + ')">🔄 Rozlicz waluty osobno - nie przeliczaj</button>';
+                html += '<button class="btn btn-info" onclick="toggleReadOnlyMode(\'' + eventKey + '\', ' + !separateMode + ')">🔄 Rozlicz waluty osobno - nie przeliczaj</button>';
             }
             
             // Informacja o kursach (tylko dla użytych walut)
@@ -259,7 +284,7 @@ async function displayReadOnlyExpenses(eventKey, event) {
                 for (const expense of result.expenses) {
                     html += '<div class="expense-item">';
                     html += '<div class="expense-header">';
-                    html += '<span class="expense-name">' + expense.name + '</span>';
+                    html += '<span class="expense-name">' + escapeHtml(expense.name) + '</span>';
                     html += '<span class="expense-amount">' + expense.amount.toFixed(2) + ' ' + expense.currency + '</span>';
                     html += '</div>';
                     html += '<div class="expense-details">';
@@ -267,6 +292,7 @@ async function displayReadOnlyExpenses(eventKey, event) {
                     html += 'Uczestnicy: ' + expense.participants.map(name => formatParticipantLabel(name, event)).join(', ');
                     html += ' | ' + expense.date;
                     html += '</div>';
+                    if (expense.comment) html += '<p class="user-comment">' + escapeHtml(expense.comment) + '</p>';
                     html += '</div>';
                 }
             }
@@ -278,9 +304,7 @@ async function displayReadOnlyExpenses(eventKey, event) {
     }
 }
 
-async function toggleReadOnlyMode(eventKey, eventStr, separateMode) {
-    const event = JSON.parse(eventStr.replace(/&quot;/g, '"'));
-    
+async function toggleReadOnlyMode(eventKey, separateMode) {
     const formData = new FormData();
     formData.append('action', 'get_expenses');
     formData.append('eventKey', eventKey);
@@ -294,16 +318,18 @@ async function toggleReadOnlyMode(eventKey, eventStr, separateMode) {
     const result = await response.json();
     
     if (result.success) {
+        const event = result.event;
         const container = document.getElementById('viewExpensesResult');
         let html = '<div class="expenses-display">';
-        html += '<h3>Impreza: ' + event.eventName + '</h3>';
+        html += '<h3>Impreza: ' + escapeHtml(event.eventName) + '</h3>';
+        if (event.comment) html += '<p class="user-comment">' + escapeHtml(event.comment) + '</p>';
         
         // Przycisk przełączania
         if (result.hasMultipleCurrencies) {
             const btnText = separateMode 
                 ? '🔄 Rozlicz waluty razem - przeliczaj po kursie'
                 : '🔄 Rozlicz waluty osobno - nie przeliczaj';
-            html += '<button class="btn btn-info" onclick="toggleReadOnlyMode(\'' + eventKey + '\', \'' + JSON.stringify(event).replace(/"/g, '&quot;') + '\', ' + !separateMode + ')">' + btnText + '</button>';
+            html += '<button class="btn btn-info" onclick="toggleReadOnlyMode(\'' + eventKey + '\', ' + !separateMode + ')">' + btnText + '</button>';
         }
         
         // Informacja o kursach (tylko dla użytych walut, tylko w trybie unified)
@@ -367,7 +393,7 @@ async function toggleReadOnlyMode(eventKey, eventStr, separateMode) {
             for (const expense of result.expenses) {
                 html += '<div class="expense-item">';
                 html += '<div class="expense-header">';
-                html += '<span class="expense-name">' + expense.name + '</span>';
+                html += '<span class="expense-name">' + escapeHtml(expense.name) + '</span>';
                 html += '<span class="expense-amount">' + expense.amount.toFixed(2) + ' ' + expense.currency + '</span>';
                 html += '</div>';
                 html += '<div class="expense-details">';
@@ -375,6 +401,7 @@ async function toggleReadOnlyMode(eventKey, eventStr, separateMode) {
                 html += 'Uczestnicy: ' + expense.participants.map(name => formatParticipantLabel(name, event)).join(', ');
                 html += ' | ' + expense.date;
                 html += '</div>';
+                if (expense.comment) html += '<p class="user-comment">' + escapeHtml(expense.comment) + '</p>';
                 html += '</div>';
             }
         }
@@ -480,7 +507,7 @@ async function registerWithPin() {
     const pin = document.getElementById('regPin').value;
     
     if (pin.length !== 4 || !/^\d+$/.test(pin)) {
-        showMessage('PIN musi mieć 4 cyfry', 'error');
+        showValidationError('PIN musi mieć 4 cyfry');
         return;
     }
     
@@ -541,6 +568,7 @@ async function loadExpenses() {
 }
 function displayExpenses(data) {
     document.getElementById('expensesTitle').textContent = data.event.eventName;
+    document.getElementById('eventCommentDisplay').textContent = data.event.comment || '';
     document.getElementById('currentUser').textContent = currentSession.userName;
     document.getElementById('eventManagement').style.display = currentSession.isFounder ? 'block' : 'none';
     
@@ -620,12 +648,12 @@ function displayExpenses(data) {
     if (data.expenses.length === 0) {
         expensesHtml = '<p>Brak wydatków</p>';
     } else {
-        for (const expense of data.expenses) {
+        for (const [index, expense] of data.expenses.entries()) {
             const canDelete = expense.paidBy === currentSession.userName || currentSession.isFounder;
             
             expensesHtml += '<div class="expense-item">';
             expensesHtml += '<div class="expense-header">';
-            expensesHtml += '<span class="expense-name">' + expense.name + '</span>';
+            expensesHtml += '<span class="expense-name">' + escapeHtml(expense.name) + '</span>';
             expensesHtml += '<div>';
             expensesHtml += '<span class="expense-amount">' + expense.amount.toFixed(2) + ' ' + expense.currency + '</span>';
             if (canDelete) {
@@ -638,6 +666,15 @@ function displayExpenses(data) {
             expensesHtml += 'Uczestnicy: ' + expense.participants.map(name => formatParticipantLabel(name, data.event)).join(', ');
             expensesHtml += ' | ' + expense.date;
             expensesHtml += '</div>';
+            if (expense.comment) expensesHtml += '<p class="user-comment">' + escapeHtml(expense.comment) + '</p>';
+            if (canDelete) {
+                expensesHtml += '<button class="btn btn-info" type="button" onclick="editExpenseComment(' + index + ')">Edytuj komentarz</button>';
+                expensesHtml += '<div id="expense-comment-edit-' + index + '" style="display:none;">' +
+                    '<label for="expense-comment-' + index + '">Komentarz do wydatku (do 1000 znaków):</label>' +
+                    '<textarea class="expense-comment-editor" id="expense-comment-' + index + '" maxlength="1000">' +
+                    escapeHtml(expense.comment || '') + '</textarea>' +
+                    '<button type="button" class="btn btn-primary" onclick="saveExpenseComment(' + index + ')">Zapisz komentarz</button></div>';
+            }
             expensesHtml += '</div>';
         }
     }
@@ -659,6 +696,7 @@ function toggleEventManagement() {
     const opening = form.style.display === 'none';
     if (opening) {
         document.getElementById('managedEventName').value = currentSession.event.eventName;
+        document.getElementById('managedEventComment').value = currentSession.event.comment || '';
         managementParticipants = Object.entries(currentSession.event.participants).map(([name, participant]) => ({
             name,
             parity: participant.parity || 1
@@ -704,11 +742,11 @@ function addManagedParticipant() {
     const input = document.getElementById('newParticipantName');
     const name = input.value.trim();
     if (!name) {
-        showMessage('Wpisz imię uczestnika', 'error');
+        showValidationError('Wpisz imię uczestnika');
         return;
     }
     if (managementParticipants.some(participant => participant.name.toLowerCase() === name.toLowerCase())) {
-        showMessage('Taki uczestnik już istnieje', 'error');
+        showValidationError('Taki uczestnik już istnieje');
         return;
     }
     managementParticipants.push({ name, parity: 1 });
@@ -719,14 +757,14 @@ function addManagedParticipant() {
 async function saveEventParticipants() {
     const eventName = document.getElementById('managedEventName').value.trim();
     if (!eventName) {
-        showMessage('Nazwa imprezy jest wymagana', 'error');
+        showValidationError('Nazwa imprezy jest wymagana');
         return;
     }
 
     for (const input of document.querySelectorAll('[data-managed-parity]')) {
         const parity = Number(input.value.replace(',', '.'));
         if (!Number.isFinite(parity) || parity <= 0) {
-            showMessage('Parytet każdej osoby musi być większy od zera', 'error');
+            showValidationError('Parytet każdej osoby musi być większy od zera');
             return;
         }
         managementParticipants[Number(input.dataset.managedParity)].parity = parity;
@@ -756,6 +794,7 @@ async function saveEventParticipants() {
     formData.append('founder', currentSession.event.founder);
     formData.append('pin', founderPin);
     formData.append('eventName', eventName);
+    formData.append('comment', document.getElementById('managedEventComment').value);
     formData.append('participants', JSON.stringify(managementParticipants));
 
     const response = await fetch('api.php', { method: 'POST', body: formData });
@@ -794,7 +833,7 @@ document.getElementById('addExpenseForm').addEventListener('submit', async (e) =
     }
     
     if (participants.length === 0) {
-        showMessage('Wybierz co najmniej jednego uczestnika', 'error');
+        showValidationError('Wybierz co najmniej jednego uczestnika');
         return;
     }
     
@@ -803,6 +842,7 @@ document.getElementById('addExpenseForm').addEventListener('submit', async (e) =
     formData.append('eventKey', currentSession.eventKey);
     formData.append('userName', currentSession.userName);
     formData.append('expenseName', expenseName);
+    formData.append('comment', document.getElementById('expenseComment').value);
     formData.append('amount', amount);
     formData.append('currency', currency);
     formData.append('participants', JSON.stringify(participants));
@@ -824,6 +864,27 @@ document.getElementById('addExpenseForm').addEventListener('submit', async (e) =
         showMessage(result.message, 'error');
     }
 });
+
+function editExpenseComment(index) {
+    const editor = document.getElementById('expense-comment-edit-' + index);
+    editor.style.display = editor.style.display === 'none' ? 'block' : 'none';
+}
+
+async function saveExpenseComment(index) {
+    const pin = prompt('Podaj swój PIN, aby zapisać komentarz:');
+    if (pin === null) return;
+    const formData = new FormData();
+    formData.append('action', 'update_expense_comment');
+    formData.append('eventKey', currentSession.eventKey);
+    formData.append('userName', currentSession.userName);
+    formData.append('expenseId', currentSession.expenses[index].id);
+    formData.append('pin', pin);
+    formData.append('comment', document.getElementById('expense-comment-' + index).value);
+    const response = await fetch('api.php', { method: 'POST', body: formData });
+    const result = await response.json();
+    showMessage(result.message, result.success ? 'success' : 'error');
+    if (result.success) await loadExpenses();
+}
 
 async function deleteExpense(expenseId) {
     if (!confirm('Czy na pewno usunąć ten wydatek?')) {

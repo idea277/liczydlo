@@ -28,6 +28,7 @@
                     <p>Wybierz swoje imię z listy uczestników i ustaw własny PIN.</p>
                 </div>
             </div>
+            <p class="security-note">Błędne dane wysłane do serwera powodują czasową blokadę adresu IP: 10 sekund, a po każdym kolejnym błędzie z rzędu cztery razy dłużej. Udana operacja resetuje licznik.</p>
         </div>
 
         <!-- Ekran tworzenia imprezy -->
@@ -36,11 +37,15 @@
             <form id="createEventForm">
                 <div class="form-group">
                     <label>Twoje imię:</label>
-                    <input type="text" id="founderName" required>
+                    <input type="text" id="founderName" maxlength="100" required>
                 </div>
                 <div class="form-group">
                     <label>Nazwa imprezy:</label>
                     <input type="text" id="eventName" required>
+                </div>
+                <div class="form-group">
+                    <label for="eventComment">Komentarz do imprezy (opcjonalnie, do 1000 znaków):</label>
+                    <textarea id="eventComment" maxlength="1000" rows="3"></textarea>
                 </div>
                 <div class="form-group">
                     <label>Twój PIN (4 cyfry):</label>
@@ -59,7 +64,7 @@
                     </label>
                 </div>
                 <div class="form-group">
-                    <label>Uczestnicy (każdy w nowej linii):</label>
+                    <label>Uczestnicy (każdy w nowej linii, imię do 100 znaków):</label>
                     <textarea id="participants" rows="5" placeholder="Jan&#10;Anna&#10;Piotr"></textarea>
                 </div>
                 <div id="participantParities" class="form-group" style="display:none;">
@@ -150,10 +155,11 @@
                 <p>Zalogowany: <strong id="currentUser"></strong></p>
                 <button class="btn btn-back" onclick="logout()">Wyloguj</button>
             </div>
+            <p id="eventCommentDisplay" class="user-comment"></p>
 
             <section id="eventManagement" class="event-management" style="display:none;">
                 <h3>Zarządzanie imprezą</h3>
-                <p class="event-management-hint">Założyciel może dodać lub usunąć uczestników i zmienić ich parytety.</p>
+                <p class="event-management-hint">Założyciel może zmienić nazwę i komentarz imprezy, dodać lub usunąć uczestników oraz zmienić ich parytety.</p>
                 <button class="btn btn-info" type="button" onclick="toggleEventManagement()">Zarządzaj uczestnikami</button>
                 <div id="eventManagementForm" style="display:none;">
                     <h3>Uczestnicy</h3>
@@ -162,11 +168,15 @@
                         <label for="managedEventName">Nazwa imprezy:</label>
                         <input type="text" id="managedEventName" required>
                     </div>
+                    <div class="form-group">
+                        <label for="managedEventComment">Komentarz do imprezy (do 1000 znaków):</label>
+                        <textarea id="managedEventComment" maxlength="1000" rows="3"></textarea>
+                    </div>
                     <div id="manageParticipantsList"></div>
                     <div class="form-row">
                         <div class="form-group">
                             <label for="newParticipantName">Dodaj uczestnika:</label>
-                            <input type="text" id="newParticipantName">
+                            <input type="text" id="newParticipantName" maxlength="100">
                         </div>
                         <button class="btn btn-secondary" type="button" onclick="addManagedParticipant()">Dodaj</button>
                     </div>
@@ -190,7 +200,11 @@
                 <form id="addExpenseForm">
                     <div class="form-group">
                         <label>Nazwa wydatku:</label>
-                        <input type="text" id="expenseName" required>
+                        <input type="text" id="expenseName" maxlength="1000" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="expenseComment">Komentarz do wydatku (opcjonalnie, do 1000 znaków):</label>
+                        <textarea id="expenseComment" maxlength="1000" rows="3"></textarea>
                     </div>
                     <div class="form-row">
                         <div class="form-group">
